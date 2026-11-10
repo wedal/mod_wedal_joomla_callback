@@ -128,16 +128,17 @@ Alternative layouts also appear in the module's **Advanced** tab, so different m
 
 The module dispatches custom events on `document`, which lets you hook in without editing its code:
 
-| Event | Fires when | Cancelable |
-| --- | --- | --- |
-| `wjcOnFormPopupAfterLoad` | The popup form has loaded | no |
-| `wjcOnFormBeforeSubmit` | Just before the request is sent | yes |
-| `wjcOnFormAfterSubmit` | After a successful submission | no |
-| `wjcOnFormBeforeClose` | Just before the popup closes | yes |
+| Event | Fires when | `event.detail` | Cancelable |
+| --- | --- | --- | --- |
+| `wjcOnFormPopupAfterLoad` | The popup form has loaded and is shown | popup window `#wjcallback-modal` | no |
+| `wjcOnFormBeforeSubmit` | Just before the request is sent | the `<form>` | yes |
+| `wjcOnFormAfterSubmit` | After the server has accepted the request | the `<form>` | no |
+| `wjcOnFormBeforeClose` | Just before the popup closes | popup window `#wjcallback-modal` | yes |
 
 ```js
 document.addEventListener('wjcOnFormAfterSubmit', function (event) {
-    console.log('Request sent from form', event.detail);
+    const data = new FormData(event.detail);
+    console.log('Request sent from form', data.get('name'), data.get('phone'));
 });
 ```
 
@@ -264,16 +265,17 @@ gtag('event', 'eventName')
 
 Модуль отправляет собственные события на `document`, что позволяет подключаться к нему без правки кода:
 
-| Событие | Когда срабатывает | Отменяемое |
-| --- | --- | --- |
-| `wjcOnFormPopupAfterLoad` | Всплывающая форма загружена | нет |
-| `wjcOnFormBeforeSubmit` | Непосредственно перед отправкой заявки | да |
-| `wjcOnFormAfterSubmit` | После успешной отправки | нет |
-| `wjcOnFormBeforeClose` | Непосредственно перед закрытием окна | да |
+| Событие | Когда срабатывает | `event.detail` | Отменяемое |
+| --- | --- | --- | --- |
+| `wjcOnFormPopupAfterLoad` | Всплывающая форма загружена и показана | окно `#wjcallback-modal` | нет |
+| `wjcOnFormBeforeSubmit` | Непосредственно перед отправкой заявки | `<form>` | да |
+| `wjcOnFormAfterSubmit` | Сервер принял заявку | `<form>` | нет |
+| `wjcOnFormBeforeClose` | Непосредственно перед закрытием окна | окно `#wjcallback-modal` | да |
 
 ```js
 document.addEventListener('wjcOnFormAfterSubmit', function (event) {
-    console.log('Заявка отправлена из формы', event.detail);
+    const data = new FormData(event.detail);
+    console.log('Заявка отправлена из формы', data.get('name'), data.get('phone'));
 });
 ```
 

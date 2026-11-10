@@ -16,6 +16,10 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         event.preventDefault();
 
+        if (document.getElementById('wjcallback-modal')) {
+            return;
+        }
+
         wjcallback_reach_goals(event.target.closest('.wjcallback-link'));
 
         let modal_div = document.createElement('div');
@@ -33,9 +37,20 @@ document.addEventListener('DOMContentLoaded', () => {
         let url = wjcallback_ajax_url('getForm', 'raw', module_id);
 
         fetch(url)
-            .then(response => response.text())
+            .then((response) => {
+                if (!response.ok) {
+                    throw new Error('getForm: HTTP ' + response.status);
+                }
+
+                return response.text();
+            })
             .then((response) => {
                 wjcmodal.innerHTML = response;
+
+                if (!wjcmodal.querySelector('.wjcallbackform')) {
+                    throw new Error('getForm: no form in the response');
+                }
+
                 loader.remove();
 
                 body_scrolloff('add');
@@ -48,11 +63,22 @@ document.addEventListener('DOMContentLoaded', () => {
                     WJPhoneMask.apply(wjcmodal);
                 }
 
-                wjcmodal.querySelector('.modal-header .close').addEventListener('click', (event) => {
-                   wjcmodal_remove(wjcmodal);
-                });
+                let close_button = wjcmodal.querySelector('.modal-header .close');
+
+                if (close_button) {
+                    close_button.addEventListener('click', () => {
+                        wjcmodal_remove(wjcmodal);
+                    });
+                }
 
                 document.dispatchEvent(new CustomEvent('wjcOnFormPopupAfterLoad', {detail: wjcmodal}));
+            })
+            .catch(() => {
+                loader.remove();
+                wjcmodal.remove();
+                body_scrolloff('remove');
+
+                alert(wjcallback_delivery_error());
             });
     });
 
@@ -62,13 +88,20 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         event.preventDefault();
 
+        let form = event.target.closest('form');
         let container = event.target.closest('.wjcallbackform');
         let module_id = container.getAttribute('data-id');
         let url = wjcallback_ajax_url('sendForm', 'json', module_id) + '&page=' + encodeURIComponent(window.location.href);
 
-        if(!document.dispatchEvent(new CustomEvent('wjcOnFormBeforeSubmit', {detail: event.target, cancelable: true}))) {
+        if (form.wjcallback_sending) {
             return;
         }
+
+        if(!document.dispatchEvent(new CustomEvent('wjcOnFormBeforeSubmit', {detail: form, cancelable: true}))) {
+            return;
+        }
+
+        form.wjcallback_sending = true;
 
         let loader_div = document.createElement('div');
         loader_div.id = "wjcallback-loader";
@@ -79,7 +112,7 @@ document.addEventListener('DOMContentLoaded', () => {
         Promise.resolve(container.wjcallback_state)
         .then(() => fetch(url, {
             method: 'POST',
-            body: new FormData(event.target.closest('form'))
+            body: new FormData(form)
         }))
         .then(response => response.text())
         .then((response) => {
@@ -88,22 +121,25 @@ document.addEventListener('DOMContentLoaded', () => {
             let result = wjcallback_parse_response(response);
 
             if (!result) {
+                form.wjcallback_sending = false;
                 alert(wjcallback_delivery_error());
                 return;
             }
 
             if (!result.error) {
-                document.dispatchEvent(new CustomEvent('wjcOnFormAfterSubmit', {detail: event.target}));
+                document.dispatchEvent(new CustomEvent('wjcOnFormAfterSubmit', {detail: form}));
 
-                event.target.closest('form').querySelector('.modal-footer').style.display = 'none';
-                event.target.closest('form').querySelector('.modal-body').innerHTML = result.message;
+                wjcallback_show_message(form, result.message);
 
-                wjcallback_reach_goals(event.target.closest('form'));
+                wjcallback_reach_goals(form);
             } else {
+                form.wjcallback_sending = false;
                 alert(result.message || wjcallback_delivery_error());
             }
          })
         .catch(() => {
+            form.wjcallback_sending = false;
+
             let leftover_loader = document.getElementById('wjcallback-loader');
 
             if (leftover_loader) {
@@ -117,15 +153,48 @@ document.addEventListener('DOMContentLoaded', () => {
     document.addEventListener('mousedown', (event) => {
         let wjcmodal = document.getElementById('wjcallback-modal');
 
-        if (!wjcmodal) {
+        if (!wjcmodal || !wjcmodal.classList.contains('show')) {
             return;
         }
 
-        if (!wjcmodal.querySelector('.wjcallbackform').contains(event.target)) {
+        let popup = wjcmodal.querySelector('.wjcallbackform');
+
+        if (!popup || !popup.contains(event.target)) {
             wjcmodal_remove(wjcmodal);
         }
     });
 });
+
+function wjcallback_show_message(form, message) {
+    let footer = form.querySelector('.modal-footer');
+    let body = form.querySelector('.modal-body');
+
+    if (footer) {
+        footer.style.display = 'none';
+    }
+
+    if (!body) {
+        return false;
+    }
+
+    Array.from(body.childNodes).forEach((node) => {
+        if (node.nodeType === 1) {
+            node.style.display = 'none';
+        } else if (node.nodeType === 3 && node.textContent.trim() !== '') {
+            let wrapper = document.createElement('span');
+            wrapper.style.display = 'none';
+            body.insertBefore(wrapper, node);
+            wrapper.append(node);
+        }
+    });
+
+    let message_div = document.createElement('div');
+    message_div.className = 'wjcallback-message';
+    message_div.innerHTML = message;
+    body.append(message_div);
+
+    return true;
+}
 
 function wjcallback_reach_goals(element) {
     if (!element) {
@@ -266,11 +335,15 @@ function wjcallback_delivery_error() {
 }
 
 function wjcmodal_remove(wjcmodal) {
+    if (wjcmodal.wjcallback_closing) {
+        return;
+    }
 
     if(!document.dispatchEvent(new CustomEvent('wjcOnFormBeforeClose', {detail: wjcmodal, cancelable: true}))) {
         return;
     }
 
+    wjcmodal.wjcallback_closing = true;
     wjcmodal.classList.remove('show');
 
     setTimeout(function () {
