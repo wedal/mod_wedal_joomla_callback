@@ -4,7 +4,7 @@
 
 **A free AJAX callback form for Joomla — one module, unlimited forms, no extra components.**
 
-[![Version](https://img.shields.io/badge/version-2.2.0-blue.svg)](https://github.com/wedal/mod_wedal_joomla_callback)
+[![Version](https://img.shields.io/badge/version-2.2.1-blue.svg)](https://github.com/wedal/mod_wedal_joomla_callback)
 [![Joomla](https://img.shields.io/badge/Joomla-4.1%20%7C%205.x%20%7C%206.x-5091cd.svg)](https://www.joomla.org/)
 [![PHP](https://img.shields.io/badge/PHP-8.1%2B-777bb4.svg)](https://www.php.net/)
 [![License](https://img.shields.io/badge/license-GPLv3-green.svg)](LICENSE)
