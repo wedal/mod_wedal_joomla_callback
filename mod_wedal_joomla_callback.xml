@@ -419,7 +419,7 @@
 
 			</fieldset>
 
-			<fieldset name="antispam" label="MOD_WEDAL_JOOMLA_CALLBACK_SPAM_PROTECTION">
+			<fieldset name="antispam" label="MOD_WEDAL_JOOMLA_CALLBACK_SPAM_PROTECTION" addfieldprefix="Joomla\Module\WedalJoomlaCallback\Site\Field">
 				<field
 					type="radio"
 					name="enable_antispam"
@@ -473,8 +473,24 @@
 					description="MOD_WEDAL_JOOMLA_CALLBACK_CAPTCHA_DESC"
 					default="0"
 					filter="cmd"
+					useglobal="true"
+					showon="moduletype:1"
 					>
 					<option value="0">JOPTION_DO_NOT_USE</option>
+				</field>
+
+				<field
+					name="popup_powcaptcha"
+					type="popupcaptcha"
+					label="MOD_WEDAL_JOOMLA_CALLBACK_POPUP_POWCAPTCHA"
+					description="MOD_WEDAL_JOOMLA_CALLBACK_POPUP_POWCAPTCHA_DESC"
+					default="0"
+					filter="integer"
+					class="btn-group btn-group-yesno"
+					showon="moduletype:0"
+					>
+					<option value="1">JYES</option>
+					<option value="0">JNO</option>
 				</field>
 			</fieldset>
 

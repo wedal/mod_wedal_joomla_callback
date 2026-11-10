@@ -134,6 +134,11 @@ document.addEventListener('DOMContentLoaded', () => {
                 wjcallback_reach_goals(form);
             } else {
                 form.wjcallback_sending = false;
+
+                if (result.reset_captcha) {
+                    wjcallback_reset_captcha(form);
+                }
+
                 alert(result.message || wjcallback_delivery_error());
             }
          })
@@ -164,6 +169,60 @@ document.addEventListener('DOMContentLoaded', () => {
         }
     });
 });
+
+function wjcallback_reset_captcha(form) {
+    let reset = 0;
+
+    form.querySelectorAll('altcha-widget').forEach((widget) => {
+        if (typeof widget.reset === 'function') {
+            widget.reset();
+            reset++;
+        }
+    });
+
+    let grecaptcha = window.grecaptcha;
+
+    if (grecaptcha && typeof grecaptcha.reset === 'function') {
+        let single = document.querySelectorAll('.g-recaptcha').length === 1;
+
+        form.querySelectorAll('.g-recaptcha').forEach((element) => {
+            let widget = element.getAttribute('data-recaptcha-widget-id');
+
+            if (widget === null || widget === '') {
+                if (!single) {
+                    return;
+                }
+
+                widget = undefined;
+            }
+
+            grecaptcha.reset(widget);
+
+            // Невидимая reCAPTCHA сама не запускается: плагины делают это при загрузке страницы.
+            if (element.getAttribute('data-size') === 'invisible' && typeof grecaptcha.execute === 'function') {
+                grecaptcha.execute(widget);
+            }
+
+            reset++;
+        });
+    }
+
+    if (window.hcaptcha && typeof window.hcaptcha.reset === 'function') {
+        form.querySelectorAll('.h-captcha iframe[data-hcaptcha-widget-id]').forEach((frame) => {
+            window.hcaptcha.reset(frame.getAttribute('data-hcaptcha-widget-id'));
+            reset++;
+        });
+    }
+
+    if (window.turnstile && typeof window.turnstile.reset === 'function') {
+        form.querySelectorAll('.cf-turnstile').forEach((element) => {
+            window.turnstile.reset(element);
+            reset++;
+        });
+    }
+
+    return reset;
+}
 
 function wjcallback_show_message(form, message) {
     let footer = form.querySelector('.modal-footer');

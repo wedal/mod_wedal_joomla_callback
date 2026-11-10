@@ -119,6 +119,26 @@ final class FormBuilderHelper
 		$form->setField($note, null, true, $fieldset);
 	}
 
+	public const POPUP_CAPTCHA_PLUGIN = 'powcaptcha';
+
+	/**
+	 * Включена ли CAPTCHA во всплывающей форме — настройка popup_powcaptcha.
+	 *
+	 * @param   Registry  $params  Параметры модуля.
+	 *
+	 * @return  bool
+	 */
+	public static function popupUsesPowCaptcha(Registry $params)
+	{
+		$settings = $params->toArray();
+
+		if (array_key_exists('popup_powcaptcha', $settings)) {
+			return (string) $settings['popup_powcaptcha'] === '1';
+		}
+
+		return trim((string) ($settings['captcha'] ?? '')) === self::POPUP_CAPTCHA_PLUGIN;
+	}
+
 	/**
 	 * Возвращает CAPTCHA-плагин модуля, если он выбран и включён.
 	 *
@@ -126,14 +146,67 @@ final class FormBuilderHelper
 	 */
 	private function getCaptchaPlugin()
 	{
-		$plugin = trim((string) $this->params->get('captcha', '0'));
+		return $this->params->get('moduletype', 0) ? $this->getEmbeddedCaptchaPlugin() : $this->getPopupCaptchaPlugin();
+	}
+
+	/**
+	 * Всплывающая форма: только PowCaptcha и только по настройке popup_powcaptcha.
+	 *
+	 * Выключенный или не установленный плагин (Joomla 4, 5, 6.0) — не ошибка
+	 * настройки: поле в админке объясняет, как его включить.
+	 *
+	 * @return  string
+	 */
+	private function getPopupCaptchaPlugin()
+	{
+		$settings = $this->params->toArray();
+		$legacy = trim((string) ($settings['captcha'] ?? '0'));
+
+		if (!array_key_exists('popup_powcaptcha', $settings) && !in_array($legacy, array('', '0', self::POPUP_CAPTCHA_PLUGIN), true)) {
+			LogHelper::add(sprintf('The CAPTCHA plugin "%s" is not supported in the popup form, the field was skipped.', $legacy));
+		}
+
+		if (!self::popupUsesPowCaptcha($this->params) || !PluginHelper::isEnabled('captcha', self::POPUP_CAPTCHA_PLUGIN)) {
+			return '';
+		}
+
+		return self::POPUP_CAPTCHA_PLUGIN;
+	}
+
+	/**
+	 * Встроенная форма: настройка captcha.
+	 *
+	 * Значения настройки captcha:
+	 *  - '0' или настройки нет вовсе (модуль сохранён до её появления) — CAPTCHA не нужна;
+	 *  - '' — пункт «По умолчанию» (useglobal): CAPTCHA из общих настроек сайта;
+	 *  - имя плагина — этот плагин.
+	 *
+	 * @return  string
+	 */
+	private function getEmbeddedCaptchaPlugin()
+	{
+		$settings = $this->params->toArray();
+
+		if (!array_key_exists('captcha', $settings)) {
+			return '';
+		}
+
+		$plugin = trim((string) $settings['captcha']);
+		$source = 'selected in the module';
+
+		// Registry::get() отдаёт значение по умолчанию и вместо пустой строки, поэтому
+		// «По умолчанию» отличается от отсутствующей настройки только так.
+		if ($plugin === '') {
+			$plugin = trim((string) $this->app->get('captcha', '0'));
+			$source = 'set as the site default';
+		}
 
 		if ($plugin === '' || $plugin === '0') {
 			return '';
 		}
 
 		if (!PluginHelper::isEnabled('captcha', $plugin)) {
-			LogHelper::add(sprintf('The CAPTCHA plugin "%s" selected in the module is not enabled, the field was skipped.', $plugin));
+			LogHelper::add(sprintf('The CAPTCHA plugin "%s" %s is not enabled, the field was skipped.', $plugin, $source));
 
 			return '';
 		}
@@ -310,7 +383,6 @@ final class FormBuilderHelper
 			// Своё пространство имён на экземпляр модуля, чтобы модули нескольких форм на одной странице не конфликтовали.
 			$form_field->namespace = 'wjcallback' . $this->moduleId;
 			$form_field->validate = 'captcha';
-			$form_field->required = true;
 			$form_field->label = Text::_('MOD_WEDAL_JOOMLA_CALLBACK_CAPTCHA');
 
 			$this->createField($form, $form_field);

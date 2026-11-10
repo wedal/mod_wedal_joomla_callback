@@ -254,11 +254,28 @@ class WedalJoomlaCallbackHelper extends \stdClass
 
 		$form->values  = $form->form->filter($data);
 
+		// CAPTCHA проверяется последней, отдельно от остальных полей: ответ сервиса одноразовый
+		$captcha = $form->form->getField('captcha');
+
+		if ($captcha) {
+			$form->form->removeField('captcha');
+		}
+
 		$result = $form->form->validate($form->values);
 
 		if (!$result)
 		{
 			return $this->getValidationErrorResponse($form->form->getErrors());
+		}
+
+		if ($captcha) {
+			$answer = $captcha->validate($form->values['captcha'] ?? null, null, new Registry($form->values));
+
+			if ($answer !== true) {
+				return $this->getCaptchaErrorResponse($answer);
+			}
+
+			unset($form->values['captcha']);
 		}
 
 		unset($form->values['tos_box']); //Наверное мы не хотим видеть согласие с условиями в письме, т.к. это предполагается по умолчанию.
@@ -399,6 +416,23 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		}
 
 		return array('message' => implode("\n", $messages), 'error' => 1);
+	}
+
+	/**
+	 * Ответ на непройденную CAPTCHA: как ответ на ошибку проверки, но с признаком
+	 * reset_captcha — ответ сервиса израсходован, и клиент сбрасывает виджет.
+	 *
+	 * @param   mixed  $error  Результат FormField::validate(): исключение или false.
+	 *
+	 * @return  array  Ответ com_ajax.
+	 */
+	private function getCaptchaErrorResponse($error)
+	{
+		$errors = $error instanceof \Throwable
+			? array($error)
+			: array(Text::sprintf('JLIB_FORM_VALIDATE_FIELD_INVALID', Text::_('MOD_WEDAL_JOOMLA_CALLBACK_CAPTCHA')));
+
+		return array_merge($this->getValidationErrorResponse($errors), array('reset_captcha' => 1));
 	}
 
 	/**
