@@ -25,18 +25,25 @@ final class FormBuilderHelper
 	/** @var int Идентификатор модуля. */
 	private $moduleId;
 
+	/** @var bool Форму увидит посетитель — от этого зависит, нужна ли ссылка на статью с условиями. */
+	private $forDisplay;
+
 	/**
 	 * Создаёт конструктор формы модуля.
 	 *
-	 * @param   object    $app       Приложение Joomla.
-	 * @param   Registry  $params    Параметры модуля.
-	 * @param   int       $moduleId  Идентификатор модуля.
+	 * @param   object    $app         Приложение Joomla.
+	 * @param   Registry  $params      Параметры модуля.
+	 * @param   int       $moduleId    Идентификатор модуля.
+	 * @param   bool      $forDisplay  Форма будет выведена посетителю. false — форма нужна только
+	 *                                 для проверки заявки или прогрева ресурсов CAPTCHA, и подпись
+	 *                                 согласия собирается без запроса статьи с условиями.
 	 */
-	public function __construct($app, Registry $params, $moduleId)
+	public function __construct($app, Registry $params, $moduleId, $forDisplay = true)
 	{
 		$this->app = $app;
 		$this->params = $params;
 		$this->moduleId = (int) $moduleId;
+		$this->forDisplay = (bool) $forDisplay;
 	}
 
 	/**
@@ -403,23 +410,26 @@ final class FormBuilderHelper
 				$form_field->heading = 'div';
 			}
 
-			if ($this->params->get('toslink', '#') != '#')
-			{
-				$form_field->label = $this->getTosLabel();
-			}
+			$form_field->label = $this->getTosLabel();
 
 			$this->createField($form, $form_field, $customfields ? 'customfields' : 'fields');
 		}
 	}
 
 	/**
-	 * Подпись согласия со ссылкой на статью с условиями. Если статья недоступна, остаётся текст ссылки без самой ссылки.
+	 * Подпись согласия со ссылкой на статью с условиями. Если статья не выбрана или недоступна,
+	 * та же фраза выводится без ссылки (MOD_WEDAL_JOOMLA_CALLBACK_TOSTEXT_NOLINK).
 	 *
 	 * @return  string
 	 */
 	private function getTosLabel()
 	{
 		$tosLinkText = $this->params->get('toslinktext', Text::_('MOD_WEDAL_JOOMLA_CALLBACK_TOSLINKTEXT_TITLE'));
+		$withoutLink = Text::sprintf('MOD_WEDAL_JOOMLA_CALLBACK_TOSTEXT_NOLINK', $tosLinkText);
+
+		if (!$this->forDisplay || (int) $this->params->get('toslink', 0) <= 0) {
+			return $withoutLink;
+		}
 
 		try {
 			$article = $this->app->bootComponent('com_content')->getMVCFactory()->createModel('Articles', 'Site', ['ignore_request' => true]);
@@ -433,7 +443,7 @@ final class FormBuilderHelper
 			if (!isset($tosArticles[0]) || !is_object($tosArticles[0])) {
 				LogHelper::add('The configured Terms of Service article is unavailable.');
 
-				return $tosLinkText;
+				return $withoutLink;
 			}
 
 			$tosArticle = $tosArticles[0];
@@ -444,7 +454,7 @@ final class FormBuilderHelper
 		} catch (\Throwable $exception) {
 			LogHelper::add('The configured Terms of Service article could not be loaded.');
 
-			return $tosLinkText;
+			return $withoutLink;
 		}
 	}
 

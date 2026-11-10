@@ -72,10 +72,11 @@ class WedalJoomlaCallbackHelper extends \stdClass
 	 *
 	 * @param   object|int|array  $moduleid        Модуль, его идентификатор либо массив: тогда идентификатор берётся из запроса.
 	 * @param   bool              $startFormTimer  Отметить в сессии момент показа формы.
+	 * @param   bool              $forDisplay      Форма будет выведена посетителю 
 	 *
 	 * @return  bool  false — модуль недоступен, форма не собрана.
 	 */
-	public function getForm($moduleid, $startFormTimer = true)
+	public function getForm($moduleid, $startFormTimer = true, $forDisplay = true)
 	{
 		if ($moduleid instanceof \stdClass) {
 			$this->moduleid = (int) ($moduleid->id ?? 0);
@@ -115,7 +116,7 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$this->formtitle = $this->params->get('formtitle', Text::_('MOD_WEDAL_JOOMLA_CALLBACK_TITLE'));
 		}
 
-		$this->form = (new FormBuilderHelper($this->app, $this->params, $this->moduleid))->build();
+		$this->form = (new FormBuilderHelper($this->app, $this->params, $this->moduleid, $forDisplay))->build();
 		$this->fields = $this->form->getXml();
 
 		return true;
@@ -242,7 +243,7 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		$page_url = $this->getPageUrl();
 
 		$form = new WedalJoomlaCallbackHelper;
-		if (!$form->getForm($moduleId, false)) {
+		if (!$form->getForm($moduleId, false, false)) {
 			return $this->getInvalidModuleResponse();
 		}
 
