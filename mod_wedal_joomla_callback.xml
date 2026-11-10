@@ -472,7 +472,10 @@
 					label="MOD_WEDAL_JOOMLA_CALLBACK_CAPTCHA"
 					description="MOD_WEDAL_JOOMLA_CALLBACK_CAPTCHA_DESC"
 					default="0"
-				/>
+					filter="cmd"
+					>
+					<option value="0">JOPTION_DO_NOT_USE</option>
+				</field>
 			</fieldset>
 
 			<fieldset name="customfields">
