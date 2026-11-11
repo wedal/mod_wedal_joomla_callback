@@ -73,7 +73,9 @@ document.addEventListener('DOMContentLoaded', () => {
 
                 document.dispatchEvent(new CustomEvent('wjcOnFormPopupAfterLoad', {detail: wjcmodal}));
             })
-            .catch(() => {
+            .catch((error) => {
+                console.error(error);
+
                 loader.remove();
                 wjcmodal.remove();
                 body_scrolloff('remove');
@@ -142,7 +144,9 @@ document.addEventListener('DOMContentLoaded', () => {
                 alert(result.message || wjcallback_delivery_error());
             }
          })
-        .catch(() => {
+        .catch((error) => {
+            console.error(error);
+
             form.wjcallback_sending = false;
 
             let leftover_loader = document.getElementById('wjcallback-loader');
@@ -263,12 +267,20 @@ function wjcallback_reach_goals(element) {
     let ym_aimid = element.getAttribute('data-ym-aimid');
     let ga_event = element.getAttribute('data-ga-event');
 
-    if (ym_aimid && wjcallback_ya_counter) {
-        ym(wjcallback_ya_counter, 'reachGoal', ym_aimid);
+    try {
+        if (ym_aimid && wjcallback_ya_counter) {
+            ym(wjcallback_ya_counter, 'reachGoal', ym_aimid);
+        }
+    } catch (error) {
+        console.error(error);
     }
 
-    if (ga_event) {
-        wjcallback_send_ga_event(ga_event);
+    try {
+        if (ga_event) {
+            wjcallback_send_ga_event(ga_event);
+        }
+    } catch (error) {
+        console.error(error);
     }
 }
 
@@ -322,7 +334,11 @@ function wjcallback_request_form_state(container) {
 
             return state.token ? wjcallback_set_token(container, state.token) : false;
         })
-        .catch(() => false);
+        .catch((error) => {
+            console.error(error);
+
+            return false;
+        });
 
     return container.wjcallback_state;
 }
