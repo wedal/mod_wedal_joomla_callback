@@ -6,6 +6,8 @@ defined('_JEXEC') or die;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Helper\ModuleHelper;
+use Joomla\CMS\Language\LanguageHelper;
+use Joomla\CMS\Language\Multilanguage;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\Language\Text;
@@ -40,7 +42,42 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		$js_params['itemid'] = $this->app->getInput()->get('Itemid', null, 'int');
 		$js_params['baseurl'] = Uri::root(true);
 
+		$lang = $this->getLanguageSef();
+
+		if ($lang !== null) {
+			$js_params['lang'] = $lang;
+		}
+
 		$this->app->getDocument()->addScriptOptions('wedal_joomla_callback', $js_params);
+	}
+
+	/**
+	 * Код языка страницы в адресах (`ru`, `en`) — для AJAX-запросов модуля на многоязычном сайте.
+	 *
+	 * Запрос на `/index.php?option=com_ajax` идёт без языкового префикса, и плагин «Языковой фильтр»
+	 * берёт язык, запомненный за посетителем (в сессии или cookie — настройка `lang_cookie`), а если
+	 * его нет — язык сайта по умолчанию. Запомненный язык не всегда совпадает с языком страницы:
+	 * в соседней вкладке могли открыть страницу на другом языке, страницу мог отдать кэш, и до
+	 * запроса модуля посетитель к серверу не обращался. Тогда модуль с языком страницы в запросе
+	 * не находится (`ModuleHelper` отбирает модули текущего языка), и форма не открывается
+	 * и не отправляется. Параметр `lang` плагин читает раньше запомненного языка — и в GET, и в POST.
+	 *
+	 * @return  string|null  Код языка либо null на одноязычном сайте.
+	 */
+	private function getLanguageSef()
+	{
+		if (!Multilanguage::isEnabled()) {
+			return null;
+		}
+
+		$languages = LanguageHelper::getLanguages('lang_code');
+		$tag = $this->app->getLanguage()->getTag();
+
+		if (!isset($languages[$tag]) || !isset($languages[$tag]->sef) || (string) $languages[$tag]->sef === '') {
+			return null;
+		}
+
+		return (string) $languages[$tag]->sef;
 	}
 
 	/**
@@ -188,6 +225,9 @@ class WedalJoomlaCallbackHelper extends \stdClass
 	{
 		$moduleId = Factory::getApplication()->getInput()->get('modid', null, 'int');
 
+		// До проверки модуля: иначе отказ уходит посетителю названием константы.
+		Factory::getApplication()->getLanguage()->load('mod_wedal_joomla_callback');
+
 		$form = new WedalJoomlaCallbackHelper;
 		if (!$form->getForm($moduleId)) {
 			echo htmlspecialchars(Text::_('MOD_WEDAL_JOOMLA_CALLBACK_VALIDATION_ERROR'), ENT_QUOTES, 'UTF-8');
@@ -234,6 +274,9 @@ class WedalJoomlaCallbackHelper extends \stdClass
 	 */
 	public function sendFormAjax()
 	{
+		// До первой проверки: иначе отказ уходит посетителю названием константы.
+		$this->app->getLanguage()->load('mod_wedal_joomla_callback');
+
 		//Check token
 		if (!$this->hasValidToken()) {
 			return $this->getInvalidTokenResponse();

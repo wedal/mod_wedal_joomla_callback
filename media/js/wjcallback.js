@@ -111,11 +111,21 @@ document.addEventListener('DOMContentLoaded', () => {
 
         let loader = document.getElementById('wjcallback-loader');
 
-        Promise.resolve(container.wjcallback_state)
-        .then(() => fetch(url, {
-            method: 'POST',
-            body: new FormData(form)
-        }))
+        let state = container.wjcallback_state;
+
+        Promise.resolve(state)
+        .then((ready) => {
+            if (state !== undefined && ready !== true) {
+                wjcallback_request_form_state(container);
+
+                throw new WjcallbackStateError(typeof ready === 'string' ? ready : '');
+            }
+
+            return fetch(url, {
+                method: 'POST',
+                body: new FormData(form)
+            });
+        })
         .then(response => response.text())
         .then((response) => {
             loader.remove();
@@ -145,7 +155,11 @@ document.addEventListener('DOMContentLoaded', () => {
             }
          })
         .catch((error) => {
-            console.error(error);
+            let no_token = error instanceof WjcallbackStateError;
+
+            if (!no_token) {
+                console.error(error);
+            }
 
             form.wjcallback_sending = false;
 
@@ -155,7 +169,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 leftover_loader.remove();
             }
 
-            alert(wjcallback_delivery_error());
+            alert(no_token && error.message !== '' ? error.message : wjcallback_delivery_error());
          });
     });
 
@@ -303,9 +317,10 @@ function wjcallback_send_ga_event(ga_event) {
 function wjcallback_ajax_url(method, format, module_id) {
     let options = Joomla.getOptions('wedal_joomla_callback');
     let itemid = options && options['itemid'] ? '&Itemid=' + options['itemid'] : '';
+    let lang = options && typeof options['lang'] === 'string' && options['lang'] !== '' ? '&lang=' + encodeURIComponent(options['lang']) : '';
     let base = wjcallback_base_url();
 
-    return base + '/index.php?option=com_ajax&module=wedal_joomla_callback&format=' + format + '&method=' + method + '&modid=' + module_id + itemid;
+    return base + '/index.php?option=com_ajax&module=wedal_joomla_callback&format=' + format + '&method=' + method + '&modid=' + module_id + itemid + lang;
 }
 
 function wjcallback_base_url() {
@@ -332,7 +347,11 @@ function wjcallback_request_form_state(container) {
 
             wjcallback_set_prefill(container, state.prefill);
 
-            return state.token ? wjcallback_set_token(container, state.token) : false;
+            if (!state.token) {
+                return typeof state.message === 'string' && state.message !== '' ? state.message : false;
+            }
+
+            return wjcallback_set_token(container, state.token);
         })
         .catch((error) => {
             console.error(error);
@@ -389,6 +408,9 @@ function wjcallback_set_token(container, name) {
     field.value = '1';
 
     return true;
+}
+
+class WjcallbackStateError extends Error {
 }
 
 function wjcallback_parse_response(response) {
