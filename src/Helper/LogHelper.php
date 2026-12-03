@@ -14,7 +14,7 @@ final class LogHelper
 	private const CATEGORY = 'mod_wedal_joomla_callback';
 	private const FILE = 'mod_wedal_joomla_callback.php';
 
-	// Предел длины текста исключения в записи журнала.
+	// Предел длины чужого текста в записи журнала.
 	private const REASON_LIMIT = 500;
 
 	/**
@@ -46,17 +46,29 @@ final class LogHelper
 	 */
 	public static function addException($stage, \Throwable $exception)
 	{
-		// Почтовик называет в тексте ошибки адреса получателей и посетителя.
-		$reason = preg_replace('/\S*@\S*/', '[email]', $exception->getMessage());
-		$reason = trim(preg_replace('/[\x00-\x20\x7F]+/', ' ', $reason));
-
 		self::add(sprintf(
 			'The submission stage "%s" failed: %s in %s:%d: %s',
 			$stage,
 			get_class($exception),
 			basename($exception->getFile()),
 			$exception->getLine(),
-			mb_strimwidth($reason, 0, self::REASON_LIMIT, '...', 'UTF-8')
+			self::clean($exception->getMessage())
 		), Log::ERROR);
+	}
+
+	/**
+	 * Готовит для журнала чужой текст ошибки: без адресов, переводов строк и лишней длины.
+	 *
+	 * @param   string  $text  Текст исключения или ответа внешнего сервиса.
+	 *
+	 * @return  string
+	 */
+	public static function clean($text)
+	{
+		// Почтовик называет в тексте ошибки адреса получателей и посетителя.
+		$text = preg_replace('/\S*@\S*/', '[email]', (string) $text);
+		$text = trim(preg_replace('/[\x00-\x20\x7F]+/', ' ', $text));
+
+		return mb_strimwidth($text, 0, self::REASON_LIMIT, '...', 'UTF-8');
 	}
 }

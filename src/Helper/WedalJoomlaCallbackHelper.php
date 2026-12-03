@@ -385,10 +385,6 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$attachments->cleanup();
 		}
 
-		if ($params->get('enable_telegram') && !$telegram_sent) {
-			LogHelper::add('The Telegram notification was not delivered.');
-		}
-
 		// SMS не в счёт: в неё попадают не все данные заявки.
 		if (!$mailed && !$telegram_sent) {
 			return $this->getDeliveryErrorResponse();

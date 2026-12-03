@@ -19,10 +19,17 @@ final class TelegramHelper
 	// Больше элементов в одной группе sendMediaGroup не принимает.
 	private const MEDIA_GROUP_LIMIT = 10;
 
+	// Предел Telegram для одного сообщения — в знаках UTF-16 — и предел числа сообщений на одну заявку.
+	private const MESSAGE_LENGTH = 4096;
+	private const MESSAGE_LIMIT = 10;
+
 	private const PHOTO_TYPES = array('image/jpeg', 'image/png', 'image/webp');
 
 	/** @var WedalJoomlaCallbackHelper Форма с параметрами модуля, полями и значениями. */
 	private $form;
+
+	/** @var bool Последний запрос не дождался ответа Telegram. */
+	private $unreachable = false;
 
 	/**
 	 * Создаёт помощник уведомлений в Telegram.
@@ -40,33 +47,24 @@ final class TelegramHelper
 	 * @param   array        $attached_files  Принятые вложения из AttachmentHelper.
 	 * @param   string|null  $page_url        Проверенный адрес страницы отправки.
 	 *
-	 * @return  bool  false — не доставлен текст заявки или хотя бы одна пачка вложений.
+	 * @return  bool  false — текст заявки или вложения доставлены не полностью, причина записана в журнал.
 	 */
 	public function send($attached_files, $page_url = null)
 	{
 		$params = $this->form->params;
 
 		if (!$params->get('telegram_api_key') || !$params->get('telegram_chat_id')) {
+			LogHelper::add('The Telegram notification was not delivered: the API key or the chat ID is not set.');
+
 			return false;
 		}
 
-		//Отправка запроса
-		$tg_query = array(
-			"chat_id" 	=> $params->get('telegram_chat_id'),
-			"text"  	=> $this->buildMessage($page_url),
-			"parse_mode" => "html",
-		);
+		$delivered = $this->sendText($this->buildMessage($page_url));
 
-		if (!$this->request('sendMessage', http_build_query($tg_query), self::TIMEOUT)) {
+		// Вложения ждали бы соединения впустую, а посетитель — ответа.
+		if ($this->unreachable) {
 			return false;
 		}
-
-		//Отправка вложений
-		if (empty($attached_files)) {
-			return true;
-		}
-
-		$delivered = true;
 
 		foreach ($this->buildMediaBatches($attached_files) as $batch) {
 			if (!$this->sendMediaBatch($batch)) {
@@ -75,6 +73,69 @@ final class TelegramHelper
 		}
 
 		return $delivered;
+	}
+
+	/**
+	 * Отправляет текст заявки; длинный — несколькими сообщениями.
+	 *
+	 * @param   string  $text  Текст заявки.
+	 *
+	 * @return  bool  Текст доставлен целиком.
+	 */
+	private function sendText($text)
+	{
+		$parts = $this->splitText($text);
+
+		foreach (array_slice($parts, 0, self::MESSAGE_LIMIT) as $part) {
+			$query = array('chat_id' => $this->form->params->get('telegram_chat_id'), 'text' => $part);
+
+			if (!$this->request('sendMessage', http_build_query($query), self::TIMEOUT)) {
+				return false;
+			}
+		}
+
+		if (count($parts) > self::MESSAGE_LIMIT) {
+			LogHelper::add('The Telegram notification was cut: the text is too long.');
+
+			return false;
+		}
+
+		return true;
+	}
+
+	/**
+	 * Делит текст на сообщения допустимой длины: по переводу строки, иначе по пробелу, иначе посреди слова.
+	 *
+	 * @param   string  $text  Текст заявки.
+	 *
+	 * @return  string[]  Не больше MESSAGE_LIMIT + 1 частей: лишняя означает, что текст не поместился.
+	 */
+	private function splitText($text)
+	{
+		$text = trim(mb_scrub($text, 'UTF-8'));
+		$parts = array();
+
+		while ($text !== '' && count($parts) <= self::MESSAGE_LIMIT) {
+			$part = mb_convert_encoding(mb_substr($text, 0, self::MESSAGE_LENGTH, 'UTF-8'), 'UTF-16LE', 'UTF-8');
+			$part = mb_convert_encoding(mb_strcut($part, 0, self::MESSAGE_LENGTH * 2, 'UTF-16LE'), 'UTF-8', 'UTF-16LE');
+
+			if ($part !== $text) {
+				foreach (array("\n", ' ') as $separator) {
+					$position = strrpos($part, $separator);
+
+					// Ближе к началу не режем: получилось бы сообщение из пары слов.
+					if ($position > strlen($part) / 2) {
+						$part = substr($part, 0, $position);
+						break;
+					}
+				}
+			}
+
+			$parts[] = $part;
+			$text = ltrim(substr($text, strlen($part)));
+		}
+
+		return $parts;
 	}
 
 	/**
@@ -177,6 +238,9 @@ final class TelegramHelper
 		$ch = curl_init('https://api.telegram.org/bot' . $this->form->params->get('telegram_api_key') . '/' . $method);
 
 		if ($ch === false) {
+			$this->unreachable = true;
+			LogHelper::add('The Telegram notification was not delivered: cURL could not be initialised.');
+
 			return false;
 		}
 
@@ -191,13 +255,29 @@ final class TelegramHelper
 
 		$result = curl_exec($ch);
 		$httpCode = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+		$error = $result === false ? curl_error($ch) : '';
 		unset($ch);
 
-		return $this->isSuccessfulResponse($result, $httpCode);
+		$this->unreachable = $result === false;
+
+		if ($this->isSuccessfulResponse($result, $httpCode)) {
+			return true;
+		}
+
+		$payload = json_decode((string) $result);
+
+		LogHelper::add(sprintf(
+			'The Telegram notification was not delivered: %s, HTTP %d: %s',
+			$method,
+			$httpCode,
+			LogHelper::clean($payload->description ?? $error)
+		));
+
+		return false;
 	}
 
 	/**
-	 * Собирает текст уведомления для Telegram.
+	 * Собирает текст уведомления. Уходит без parse_mode, поэтому разметка в значениях остаётся обычным текстом.
 	 *
 	 * @param   string|null  $page_url  Проверенный адрес страницы отправки.
 	 *
@@ -208,7 +288,7 @@ final class TelegramHelper
 		$tg_message = '';
 
 		if ($this->form->params->get('telegram_introtext')) {
-			$tg_message .= $this->escapeHtml($this->form->params->get('telegram_introtext')) . "\n\n";
+			$tg_message .= $this->form->params->get('telegram_introtext') . "\n\n";
 		}
 
 		foreach ($this->form->values as $key => $value) {
@@ -216,26 +296,14 @@ final class TelegramHelper
 				$value = implode(', ', $value);
 			}
 
-			$tg_message .= $this->escapeHtml($this->form->form->getFieldAttribute($key, 'label')) . ': ' . $this->escapeHtml($value) . "\n";
+			$tg_message .= $this->form->form->getFieldAttribute($key, 'label') . ': ' . $value . "\n";
 		}
 
 		if (!empty($page_url)) {
-			$tg_message .= "\n" . $this->escapeHtml(Text::_('MOD_WEDAL_JOOMLA_CALLBACK_SEND_FROM_URL')) . "\n" . $this->escapeHtml($page_url);
+			$tg_message .= "\n" . Text::_('MOD_WEDAL_JOOMLA_CALLBACK_SEND_FROM_URL') . "\n" . $page_url;
 		}
 
 		return $tg_message;
-	}
-
-	/**
-	 * Экранирует значение для сообщения Telegram с parse_mode=html.
-	 *
-	 * @param   mixed  $value  Значение из параметров модуля или полей заявки.
-	 *
-	 * @return  string
-	 */
-	private function escapeHtml($value)
-	{
-		return htmlspecialchars((string) $value, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
 	}
 
 	/**
