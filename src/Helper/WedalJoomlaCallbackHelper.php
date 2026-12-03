@@ -278,6 +278,11 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		// До первой проверки: иначе отказ уходит посетителю названием константы.
 		$this->app->getLanguage()->load('mod_wedal_joomla_callback');
 
+		// До токена: вместе с остальными полями PHP отбрасывает и его.
+		if ($this->isPostTooLarge()) {
+			return array('message' => Text::_('MOD_WEDAL_JOOMLA_CALLBACK_ATTACHMENT_ERROR_TOTAL'), 'error' => 1);
+		}
+
 		//Check token
 		if (!$this->hasValidToken()) {
 			return $this->getInvalidTokenResponse();
@@ -293,7 +298,9 @@ class WedalJoomlaCallbackHelper extends \stdClass
 
 		$data = $this->app->getInput()->post->getArray();
 
-		if ((new SpamProtectionHelper($this->app))->isSpam($moduleId, $form->params, $data)) {
+		$spam_protection = new SpamProtectionHelper($this->app);
+
+		if ($spam_protection->isSpam($moduleId, $form->params, $data)) {
 			return $this->getSpamProtectionResponse();
 		}
 
@@ -313,6 +320,19 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			return $this->getValidationErrorResponse($form->form->getErrors());
 		}
 
+		$attachments = new AttachmentHelper($this->app);
+		$attachment_errors = $attachments->check($form);
+
+		if ($attachment_errors) {
+			array_unshift($attachment_errors, Text::_('MOD_WEDAL_JOOMLA_CALLBACK_ATTACHMENT_ERROR'));
+
+			return array('message' => implode("\n", $attachment_errors), 'error' => 1);
+		}
+
+		if ($spam_protection->isRateLimited($moduleId, $form->params)) {
+			return $this->getSpamProtectionResponse();
+		}
+
 		if ($captcha) {
 			$answer = $captcha->validate($form->values['captcha'] ?? null, null, new Registry($form->values));
 
@@ -330,10 +350,13 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$thankyoutext = Text::_('MOD_WEDAL_JOOMLA_CALLBACK_THANKYOUTEXT');
 		}
 
-		$attachments = new AttachmentHelper($this->app);
-		$stage = 'email preparation';
+		$stage = 'attachments';
 
 		try {
+			$attached_files = $attachments->receive($form);
+
+			$stage = 'email preparation';
+
 			// Почтовик бросает исключение на некорректный адрес, поэтому письмо готовится под обработчиком.
 			$mail = new EmailHelper($this->app, $form);
 
@@ -353,9 +376,6 @@ class WedalJoomlaCallbackHelper extends \stdClass
 					return $this->getDeliveryErrorResponse();
 				}
 			}
-
-			$stage = 'attachments';
-			$attached_files = $attachments->receive($form);
 
 			$stage = 'email';
 
@@ -400,6 +420,18 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		$pageScheme = parse_url($pageUrl, PHP_URL_SCHEME);
 
 		return in_array(strtolower((string) $pageScheme), array('http', 'https'), true) ? $pageUrl : null;
+	}
+
+	/**
+	 * Запрос превысил post_max_size: PHP в этом случае отбрасывает и поля, и файлы.
+	 *
+	 * @return  bool
+	 */
+	private function isPostTooLarge()
+	{
+		$input = $this->app->getInput();
+
+		return $input->server->get('CONTENT_LENGTH', 0, 'int') > 0 && $input->post->getArray() === array();
 	}
 
 	/**
