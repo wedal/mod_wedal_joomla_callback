@@ -14,6 +14,9 @@ final class LogHelper
 	private const CATEGORY = 'mod_wedal_joomla_callback';
 	private const FILE = 'mod_wedal_joomla_callback.php';
 
+	// Предел длины текста исключения в записи журнала.
+	private const REASON_LIMIT = 500;
+
 	/**
 	 * Пишет запись в журнал модуля.
 	 *
@@ -31,5 +34,29 @@ final class LogHelper
 		} catch (\Throwable $exception) {
 			// Потерянная запись журнала лучше прерванной заявки.
 		}
+	}
+
+	/**
+	 * Пишет в журнал исключение, прервавшее отправку заявки.
+	 *
+	 * @param   string      $stage      Этап отправки, на котором оно возникло.
+	 * @param   \Throwable  $exception  Исключение.
+	 *
+	 * @return  void
+	 */
+	public static function addException($stage, \Throwable $exception)
+	{
+		// Почтовик называет в тексте ошибки адреса получателей и посетителя.
+		$reason = preg_replace('/\S*@\S*/', '[email]', $exception->getMessage());
+		$reason = trim(preg_replace('/[\x00-\x20\x7F]+/', ' ', $reason));
+
+		self::add(sprintf(
+			'The submission failed at the stage "%s": %s in %s:%d: %s',
+			$stage,
+			get_class($exception),
+			basename($exception->getFile()),
+			$exception->getLine(),
+			mb_strimwidth($reason, 0, self::REASON_LIMIT, '...', 'UTF-8')
+		), Log::ERROR);
 	}
 }

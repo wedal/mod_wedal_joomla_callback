@@ -8,6 +8,7 @@ use Joomla\CMS\Form\Form;
 use Joomla\CMS\Helper\ModuleHelper;
 use Joomla\CMS\Language\LanguageHelper;
 use Joomla\CMS\Language\Multilanguage;
+use Joomla\CMS\Log\Log;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\Language\Text;
@@ -330,6 +331,7 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		}
 
 		$attachments = new AttachmentHelper($this->app);
+		$stage = 'email preparation';
 
 		try {
 			// Почтовик бросает исключение на некорректный адрес, поэтому письмо готовится под обработчиком.
@@ -344,6 +346,7 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$sms_status = null;
 
 			if ($form->params->get('enable_sms')) {
+				$stage = 'SMS';
 				$sms_status = (new SmsHelper($form))->send();
 
 				if ($sms_status === false) {
@@ -351,19 +354,28 @@ class WedalJoomlaCallbackHelper extends \stdClass
 				}
 			}
 
+			$stage = 'attachments';
 			$attached_files = $attachments->receive($form);
 
+			$stage = 'email';
+
 			if (!$mail->send($page_url, $sms_status, $attached_files)) {
+				LogHelper::add('The email was not accepted by the mailer.', Log::ERROR);
+
 				return $this->getDeliveryErrorResponse();
 			}
 
 			//Отправка в Telegram. Должна быть до удаления загруженных файлов!
 			if ($form->params->get('enable_telegram')) {
+				$stage = 'Telegram';
+
 				if (!(new TelegramHelper($form))->send($attached_files, $page_url)) {
 					LogHelper::add('The Telegram notification was not delivered.');
 				}
 			}
 		} catch (\Throwable $exception) {
+			LogHelper::addException($stage, $exception);
+
 			return $this->getDeliveryErrorResponse();
 		} finally {
 			$attachments->cleanup();
