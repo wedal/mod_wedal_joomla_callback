@@ -112,6 +112,8 @@ final class SpamProtectionHelper
 	/**
 	 * Считает заявки в скользящем окне по модулю, IP-адресу и сессии.
 	 *
+	 * Счётчики у каждого модуля свои: предел и окно задаются в его настройках, и общая история с чужим окном считалась бы неверно.
+	 *
 	 * @param   int       $moduleId  Идентификатор модуля.
 	 * @param   Registry  $params    Параметры модуля.
 	 *
@@ -128,8 +130,8 @@ final class SpamProtectionHelper
 
 		$limits = array(
 			'module:' . $moduleId => $maximumRequests * self::RATE_LIMIT_MODULE_FACTOR,
-			'ip:' . hash('sha256', $ipAddress) => $maximumRequests,
-			'session:' . hash('sha256', $sessionId) => $maximumRequests,
+			'ip:' . $moduleId . ':' . $ipAddress => $maximumRequests,
+			'session:' . $moduleId . ':' . $sessionId => $maximumRequests,
 		);
 		$cacheEntries = array();
 
