@@ -98,7 +98,7 @@ final class AttachmentHelper
 				continue;
 			}
 
-			$fileExt = strtolower(File::getExt($file['name']));
+			$fileExt = strtolower(pathinfo($file['name'], PATHINFO_EXTENSION));
 			$mimeType = false;
 			$finfo = new \finfo(FILEINFO_MIME_TYPE);
 
@@ -139,7 +139,7 @@ final class AttachmentHelper
 	public function cleanup()
 	{
 		foreach ($this->storedPaths as $path) {
-			if (File::exists($path)) {
+			if (is_file($path)) {
 				File::delete($path);
 			}
 		}
