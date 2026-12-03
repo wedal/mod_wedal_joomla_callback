@@ -8,7 +8,6 @@ use Joomla\CMS\Form\Form;
 use Joomla\CMS\Helper\ModuleHelper;
 use Joomla\CMS\Language\LanguageHelper;
 use Joomla\CMS\Language\Multilanguage;
-use Joomla\CMS\Log\Log;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\Language\Text;
@@ -350,58 +349,69 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$thankyoutext = Text::_('MOD_WEDAL_JOOMLA_CALLBACK_THANKYOUTEXT');
 		}
 
-		$stage = 'attachments';
+		$params = $form->params;
 
 		try {
-			$attached_files = $attachments->receive($form);
+			$attached_files = $this->attempt('attachments', function () use ($attachments, $form) {
+				return $attachments->receive($form);
+			});
 
-			$stage = 'email preparation';
-
-			// Почтовик бросает исключение на некорректный адрес, поэтому письмо готовится под обработчиком.
-			$mail = new EmailHelper($this->app, $form);
-
-			if (!$mail->prepare()) {
+			if ($attached_files === false) {
 				return $this->getDeliveryErrorResponse();
 			}
 
-			//Отправка СМС. Обязана быть до сборки тела письма: макет письма печатает
-			//результат отправки, когда включена настройка show_smsinfo_in_mail.
+			// Каналы независимы: сбой одного не мешает остальным.
+			// SMS уходит до сборки письма: макет письма печатает результат отправки, когда включена настройка show_smsinfo_in_mail.
 			$sms_status = null;
 
-			if ($form->params->get('enable_sms')) {
-				$stage = 'SMS';
-				$sms_status = (new SmsHelper($form))->send();
-
-				if ($sms_status === false) {
-					return $this->getDeliveryErrorResponse();
-				}
+			if ($params->get('enable_sms')) {
+				$sms_status = $this->attempt('SMS', function () use ($form) {
+					return (new SmsHelper($form))->send();
+				}) ?: null;
 			}
 
-			$stage = 'email';
+			$mailed = $this->attempt('email', function () use ($form, $page_url, $sms_status, $attached_files) {
+				$mail = new EmailHelper($this->app, $form);
 
-			if (!$mail->send($page_url, $sms_status, $attached_files)) {
-				LogHelper::add('The email was not accepted by the mailer.', Log::ERROR);
+				return $mail->prepare() && $mail->send($page_url, $sms_status, $attached_files);
+			});
 
-				return $this->getDeliveryErrorResponse();
-			}
-
-			//Отправка в Telegram. Должна быть до удаления загруженных файлов!
-			if ($form->params->get('enable_telegram')) {
-				$stage = 'Telegram';
-
-				if (!(new TelegramHelper($form))->send($attached_files, $page_url)) {
-					LogHelper::add('The Telegram notification was not delivered.');
-				}
-			}
-		} catch (\Throwable $exception) {
-			LogHelper::addException($stage, $exception);
-
-			return $this->getDeliveryErrorResponse();
+			$telegram_sent = $params->get('enable_telegram') && $this->attempt('Telegram', function () use ($form, $page_url, $attached_files) {
+				return (new TelegramHelper($form))->send($attached_files, $page_url);
+			});
 		} finally {
 			$attachments->cleanup();
 		}
 
+		if ($params->get('enable_telegram') && !$telegram_sent) {
+			LogHelper::add('The Telegram notification was not delivered.');
+		}
+
+		// SMS не в счёт: в неё попадают не все данные заявки.
+		if (!$mailed && !$telegram_sent) {
+			return $this->getDeliveryErrorResponse();
+		}
+
 		return array('message' => $thankyoutext, 'error' => 0);
+	}
+
+	/**
+	 * Выполняет этап отправки заявки. Исключение записывается в журнал и не мешает следующим этапам.
+	 *
+	 * @param   string    $stage   Название этапа для журнала.
+	 * @param   callable  $action  Действие этапа.
+	 *
+	 * @return  mixed  Результат действия либо false, если оно бросило исключение.
+	 */
+	private function attempt($stage, callable $action)
+	{
+		try {
+			return $action();
+		} catch (\Throwable $exception) {
+			LogHelper::addException($stage, $exception);
+
+			return false;
+		}
 	}
 
 	/**

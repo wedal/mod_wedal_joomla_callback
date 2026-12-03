@@ -37,7 +37,7 @@ final class LogHelper
 	}
 
 	/**
-	 * Пишет в журнал исключение, прервавшее отправку заявки.
+	 * Пишет в журнал исключение, прервавшее этап отправки заявки.
 	 *
 	 * @param   string      $stage      Этап отправки, на котором оно возникло.
 	 * @param   \Throwable  $exception  Исключение.
@@ -51,7 +51,7 @@ final class LogHelper
 		$reason = trim(preg_replace('/[\x00-\x20\x7F]+/', ' ', $reason));
 
 		self::add(sprintf(
-			'The submission failed at the stage "%s": %s in %s:%d: %s',
+			'The submission stage "%s" failed: %s in %s:%d: %s',
 			$stage,
 			get_class($exception),
 			basename($exception->getFile()),
