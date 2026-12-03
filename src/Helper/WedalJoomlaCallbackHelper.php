@@ -312,14 +312,16 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$form->form->removeField('captcha');
 		}
 
-		$result = $form->form->validate($form->values);
+		$attachments = new AttachmentHelper($this->app);
+
+		// Файлы приходят отдельно от остальных полей, без их имён обязательное поле file всегда считалось бы пустым.
+		$result = $form->form->validate(array_merge($form->values, $attachments->getFileNames($form)));
 
 		if (!$result)
 		{
 			return $this->getValidationErrorResponse($form->form->getErrors());
 		}
 
-		$attachments = new AttachmentHelper($this->app);
 		$attachment_errors = $attachments->check($form);
 
 		if ($attachment_errors) {

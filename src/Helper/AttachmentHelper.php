@@ -51,6 +51,24 @@ final class AttachmentHelper
 	}
 
 	/**
+	 * Имена выбранных посетителем файлов — значения полей file для проверки формы.
+	 *
+	 * @param   WedalJoomlaCallbackHelper  $form  Форма с параметрами модуля.
+	 *
+	 * @return  string[]  Имена файлов по именам полей; пустая строка — файл не выбран.
+	 */
+	public function getFileNames($form)
+	{
+		$names = array();
+
+		foreach ($this->getFieldNames($form) as $file_field_name) {
+			$names[$file_field_name] = implode(', ', array_column($this->getUploadedFiles($file_field_name), 'name'));
+		}
+
+		return $names;
+	}
+
+	/**
 	 * Проверяет выбранные посетителем файлы, ничего не сохраняя.
 	 *
 	 * @param   WedalJoomlaCallbackHelper  $form  Форма с параметрами модуля.
