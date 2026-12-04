@@ -32,10 +32,7 @@ final class SpamProtectionHelper
 	}
 
 	/**
-	 * Проверяет заявку антиспам-защитой модуля, если она включена в настройках.
-	 *
-	 * Заявка, прошедшая ловушку и проверку времени, учитывается в счётчиках лимита —
-	 * даже если её потом отклонит проверка полей формы.
+	 * Проверяет поле-ловушку и время заполнения, если антиспам-защита включена в настройках.
 	 *
 	 * @param   int       $moduleId  Идентификатор модуля.
 	 * @param   Registry  $params    Параметры модуля.
@@ -50,11 +47,7 @@ final class SpamProtectionHelper
 		}
 
 		// Поле-ловушка скрыто от посетителя, заполняет его только робот.
-		if (!empty($data['wjcallback_website']) || !$this->hasMinimumFillTime($moduleId, $params)) {
-			return true;
-		}
-
-		return $this->isRateLimited($moduleId, $params);
+		return !empty($data['wjcallback_website']) || !$this->hasMinimumFillTime($moduleId, $params);
 	}
 
 	/**
@@ -89,7 +82,9 @@ final class SpamProtectionHelper
 	}
 
 	/**
-	 * Проверяет и увеличивает счётчики лимита заявок.
+	 * Проверяет и увеличивает счётчики лимита заявок, если антиспам-защита включена в настройках.
+	 *
+	 * Вызывается после проверки полей и вложений: ошибки заполнения лимит не расходуют.
 	 *
 	 * Отказ хранилища не должен блокировать заявку: поле-ловушка, минимальное время
 	 * заполнения и CAPTCHA продолжают работать, поэтому здесь fail-open.
@@ -99,8 +94,12 @@ final class SpamProtectionHelper
 	 *
 	 * @return  bool  true — лимит заявок исчерпан.
 	 */
-	private function isRateLimited($moduleId, Registry $params)
+	public function isRateLimited($moduleId, Registry $params)
 	{
+		if (!$params->get('enable_antispam', 1)) {
+			return false;
+		}
+
 		try {
 			return $this->checkRateLimit($moduleId, $params);
 		} catch (\Throwable $exception) {
@@ -112,6 +111,8 @@ final class SpamProtectionHelper
 
 	/**
 	 * Считает заявки в скользящем окне по модулю, IP-адресу и сессии.
+	 *
+	 * Счётчики у каждого модуля свои: предел и окно задаются в его настройках, и общая история с чужим окном считалась бы неверно.
 	 *
 	 * @param   int       $moduleId  Идентификатор модуля.
 	 * @param   Registry  $params    Параметры модуля.
@@ -129,8 +130,8 @@ final class SpamProtectionHelper
 
 		$limits = array(
 			'module:' . $moduleId => $maximumRequests * self::RATE_LIMIT_MODULE_FACTOR,
-			'ip:' . hash('sha256', $ipAddress) => $maximumRequests,
-			'session:' . hash('sha256', $sessionId) => $maximumRequests,
+			'ip:' . $moduleId . ':' . $ipAddress => $maximumRequests,
+			'session:' . $moduleId . ':' . $sessionId => $maximumRequests,
 		);
 		$cacheEntries = array();
 

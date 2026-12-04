@@ -6,6 +6,8 @@ defined('_JEXEC') or die;
 use Joomla\CMS\Factory;
 use Joomla\CMS\Form\Form;
 use Joomla\CMS\Helper\ModuleHelper;
+use Joomla\CMS\Language\LanguageHelper;
+use Joomla\CMS\Language\Multilanguage;
 use Joomla\CMS\Session\Session;
 use Joomla\CMS\Uri\Uri;
 use Joomla\CMS\Language\Text;
@@ -40,7 +42,42 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		$js_params['itemid'] = $this->app->getInput()->get('Itemid', null, 'int');
 		$js_params['baseurl'] = Uri::root(true);
 
+		$lang = $this->getLanguageSef();
+
+		if ($lang !== null) {
+			$js_params['lang'] = $lang;
+		}
+
 		$this->app->getDocument()->addScriptOptions('wedal_joomla_callback', $js_params);
+	}
+
+	/**
+	 * Код языка страницы в адресах (`ru`, `en`) — для AJAX-запросов модуля на многоязычном сайте.
+	 *
+	 * Запрос на `/index.php?option=com_ajax` идёт без языкового префикса, и плагин «Языковой фильтр»
+	 * берёт язык, запомненный за посетителем (в сессии или cookie — настройка `lang_cookie`), а если
+	 * его нет — язык сайта по умолчанию. Запомненный язык не всегда совпадает с языком страницы:
+	 * в соседней вкладке могли открыть страницу на другом языке, страницу мог отдать кэш, и до
+	 * запроса модуля посетитель к серверу не обращался. Тогда модуль с языком страницы в запросе
+	 * не находится (`ModuleHelper` отбирает модули текущего языка), и форма не открывается
+	 * и не отправляется. Параметр `lang` плагин читает раньше запомненного языка — и в GET, и в POST.
+	 *
+	 * @return  string|null  Код языка либо null на одноязычном сайте.
+	 */
+	private function getLanguageSef()
+	{
+		if (!Multilanguage::isEnabled()) {
+			return null;
+		}
+
+		$languages = LanguageHelper::getLanguages('lang_code');
+		$tag = $this->app->getLanguage()->getTag();
+
+		if (!isset($languages[$tag]) || !isset($languages[$tag]->sef) || (string) $languages[$tag]->sef === '') {
+			return null;
+		}
+
+		return (string) $languages[$tag]->sef;
 	}
 
 	/**
@@ -72,10 +109,11 @@ class WedalJoomlaCallbackHelper extends \stdClass
 	 *
 	 * @param   object|int|array  $moduleid        Модуль, его идентификатор либо массив: тогда идентификатор берётся из запроса.
 	 * @param   bool              $startFormTimer  Отметить в сессии момент показа формы.
+	 * @param   bool              $forDisplay      Форма будет выведена посетителю 
 	 *
 	 * @return  bool  false — модуль недоступен, форма не собрана.
 	 */
-	public function getForm($moduleid, $startFormTimer = true)
+	public function getForm($moduleid, $startFormTimer = true, $forDisplay = true)
 	{
 		if ($moduleid instanceof \stdClass) {
 			$this->moduleid = (int) ($moduleid->id ?? 0);
@@ -115,7 +153,7 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$this->formtitle = $this->params->get('formtitle', Text::_('MOD_WEDAL_JOOMLA_CALLBACK_TITLE'));
 		}
 
-		$this->form = (new FormBuilderHelper($this->app, $this->params, $this->moduleid))->build();
+		$this->form = (new FormBuilderHelper($this->app, $this->params, $this->moduleid, $forDisplay))->build();
 		$this->fields = $this->form->getXml();
 
 		return true;
@@ -187,6 +225,9 @@ class WedalJoomlaCallbackHelper extends \stdClass
 	{
 		$moduleId = Factory::getApplication()->getInput()->get('modid', null, 'int');
 
+		// До проверки модуля: иначе отказ уходит посетителю названием константы.
+		Factory::getApplication()->getLanguage()->load('mod_wedal_joomla_callback');
+
 		$form = new WedalJoomlaCallbackHelper;
 		if (!$form->getForm($moduleId)) {
 			echo htmlspecialchars(Text::_('MOD_WEDAL_JOOMLA_CALLBACK_VALIDATION_ERROR'), ENT_QUOTES, 'UTF-8');
@@ -233,6 +274,14 @@ class WedalJoomlaCallbackHelper extends \stdClass
 	 */
 	public function sendFormAjax()
 	{
+		// До первой проверки: иначе отказ уходит посетителю названием константы.
+		$this->app->getLanguage()->load('mod_wedal_joomla_callback');
+
+		// До токена: вместе с остальными полями PHP отбрасывает и его.
+		if ($this->isPostTooLarge()) {
+			return array('message' => Text::_('MOD_WEDAL_JOOMLA_CALLBACK_ATTACHMENT_ERROR_TOTAL'), 'error' => 1);
+		}
+
 		//Check token
 		if (!$this->hasValidToken()) {
 			return $this->getInvalidTokenResponse();
@@ -242,23 +291,57 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		$page_url = $this->getPageUrl();
 
 		$form = new WedalJoomlaCallbackHelper;
-		if (!$form->getForm($moduleId, false)) {
+		if (!$form->getForm($moduleId, false, false)) {
 			return $this->getInvalidModuleResponse();
 		}
 
 		$data = $this->app->getInput()->post->getArray();
 
-		if ((new SpamProtectionHelper($this->app))->isSpam($moduleId, $form->params, $data)) {
+		$spam_protection = new SpamProtectionHelper($this->app);
+
+		if ($spam_protection->isSpam($moduleId, $form->params, $data)) {
 			return $this->getSpamProtectionResponse();
 		}
 
 		$form->values  = $form->form->filter($data);
 
-		$result = $form->form->validate($form->values);
+		// CAPTCHA проверяется последней, отдельно от остальных полей: ответ сервиса одноразовый
+		$captcha = $form->form->getField('captcha');
+
+		if ($captcha) {
+			$form->form->removeField('captcha');
+		}
+
+		$attachments = new AttachmentHelper($this->app);
+
+		// Файлы приходят отдельно от остальных полей, без их имён обязательное поле file всегда считалось бы пустым.
+		$result = $form->form->validate(array_merge($form->values, $attachments->getFileNames($form)));
 
 		if (!$result)
 		{
 			return $this->getValidationErrorResponse($form->form->getErrors());
+		}
+
+		$attachment_errors = $attachments->check($form);
+
+		if ($attachment_errors) {
+			array_unshift($attachment_errors, Text::_('MOD_WEDAL_JOOMLA_CALLBACK_ATTACHMENT_ERROR'));
+
+			return array('message' => implode("\n", $attachment_errors), 'error' => 1);
+		}
+
+		if ($spam_protection->isRateLimited($moduleId, $form->params)) {
+			return $this->getSpamProtectionResponse();
+		}
+
+		if ($captcha) {
+			$answer = $captcha->validate($form->values['captcha'] ?? null, null, new Registry($form->values));
+
+			if ($answer !== true) {
+				return $this->getCaptchaErrorResponse($answer);
+			}
+
+			unset($form->values['captcha']);
 		}
 
 		unset($form->values['tos_box']); //Наверное мы не хотим видеть согласие с условиями в письме, т.к. это предполагается по умолчанию.
@@ -268,47 +351,65 @@ class WedalJoomlaCallbackHelper extends \stdClass
 			$thankyoutext = Text::_('MOD_WEDAL_JOOMLA_CALLBACK_THANKYOUTEXT');
 		}
 
-		$attachments = new AttachmentHelper($this->app);
+		$params = $form->params;
 
 		try {
-			// Почтовик бросает исключение на некорректный адрес, поэтому письмо готовится под обработчиком.
-			$mail = new EmailHelper($this->app, $form);
+			$attached_files = $this->attempt('attachments', function () use ($attachments, $form) {
+				return $attachments->receive($form);
+			});
 
-			if (!$mail->prepare()) {
+			if ($attached_files === false) {
 				return $this->getDeliveryErrorResponse();
 			}
 
-			//Отправка СМС. Обязана быть до сборки тела письма: макет письма печатает
-			//результат отправки, когда включена настройка show_smsinfo_in_mail.
+			// Каналы независимы: сбой одного не мешает остальным.
+			// SMS уходит до сборки письма: макет письма печатает результат отправки, когда включена настройка show_smsinfo_in_mail.
 			$sms_status = null;
 
-			if ($form->params->get('enable_sms')) {
-				$sms_status = (new SmsHelper($form))->send();
-
-				if ($sms_status === false) {
-					return $this->getDeliveryErrorResponse();
-				}
+			if ($params->get('enable_sms')) {
+				$sms_status = $this->attempt('SMS', function () use ($form) {
+					return (new SmsHelper($form))->send();
+				}) ?: null;
 			}
 
-			$attached_files = $attachments->receive($form);
+			$mailed = $this->attempt('email', function () use ($form, $page_url, $sms_status, $attached_files) {
+				$mail = new EmailHelper($this->app, $form);
 
-			if (!$mail->send($page_url, $sms_status, $attached_files)) {
-				return $this->getDeliveryErrorResponse();
-			}
+				return $mail->prepare() && $mail->send($page_url, $sms_status, $attached_files);
+			});
 
-			//Отправка в Telegram. Должна быть до удаления загруженных файлов!
-			if ($form->params->get('enable_telegram')) {
-				if (!(new TelegramHelper($form))->send($attached_files, $page_url)) {
-					LogHelper::add('The Telegram notification was not delivered.');
-				}
-			}
-		} catch (\Throwable $exception) {
-			return $this->getDeliveryErrorResponse();
+			$telegram_sent = $params->get('enable_telegram') && $this->attempt('Telegram', function () use ($form, $page_url, $attached_files) {
+				return (new TelegramHelper($form))->send($attached_files, $page_url);
+			});
 		} finally {
 			$attachments->cleanup();
 		}
 
+		// SMS не в счёт: в неё попадают не все данные заявки.
+		if (!$mailed && !$telegram_sent) {
+			return $this->getDeliveryErrorResponse();
+		}
+
 		return array('message' => $thankyoutext, 'error' => 0);
+	}
+
+	/**
+	 * Выполняет этап отправки заявки. Исключение записывается в журнал и не мешает следующим этапам.
+	 *
+	 * @param   string    $stage   Название этапа для журнала.
+	 * @param   callable  $action  Действие этапа.
+	 *
+	 * @return  mixed  Результат действия либо false, если оно бросило исключение.
+	 */
+	private function attempt($stage, callable $action)
+	{
+		try {
+			return $action();
+		} catch (\Throwable $exception) {
+			LogHelper::addException($stage, $exception);
+
+			return false;
+		}
 	}
 
 	/**
@@ -327,6 +428,18 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		$pageScheme = parse_url($pageUrl, PHP_URL_SCHEME);
 
 		return in_array(strtolower((string) $pageScheme), array('http', 'https'), true) ? $pageUrl : null;
+	}
+
+	/**
+	 * Запрос превысил post_max_size: PHP в этом случае отбрасывает и поля, и файлы.
+	 *
+	 * @return  bool
+	 */
+	private function isPostTooLarge()
+	{
+		$input = $this->app->getInput();
+
+		return $input->server->get('CONTENT_LENGTH', 0, 'int') > 0 && $input->post->getArray() === array();
 	}
 
 	/**
@@ -399,6 +512,23 @@ class WedalJoomlaCallbackHelper extends \stdClass
 		}
 
 		return array('message' => implode("\n", $messages), 'error' => 1);
+	}
+
+	/**
+	 * Ответ на непройденную CAPTCHA: как ответ на ошибку проверки, но с признаком
+	 * reset_captcha — ответ сервиса израсходован, и клиент сбрасывает виджет.
+	 *
+	 * @param   mixed  $error  Результат FormField::validate(): исключение или false.
+	 *
+	 * @return  array  Ответ com_ajax.
+	 */
+	private function getCaptchaErrorResponse($error)
+	{
+		$errors = $error instanceof \Throwable
+			? array($error)
+			: array(Text::sprintf('JLIB_FORM_VALIDATE_FIELD_INVALID', Text::_('MOD_WEDAL_JOOMLA_CALLBACK_CAPTCHA')));
+
+		return array_merge($this->getValidationErrorResponse($errors), array('reset_captcha' => 1));
 	}
 
 	/**

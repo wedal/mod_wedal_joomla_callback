@@ -45,7 +45,8 @@ class Dispatcher extends AbstractModuleDispatcher
 		$data = parent::getLayoutData();
 
 		$data['form'] = $this->moduleExtension->getHelper('WedalJoomlaCallbackHelper');
-		if (!$data['form']->getForm($data['module'])) {
+
+		if (!$data['form']->getForm($data['module'], true, (bool) $data['params']->get('moduletype'))) {
 			return false;
 		}
 

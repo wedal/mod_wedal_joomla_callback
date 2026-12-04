@@ -14,9 +14,8 @@ use Joomla\Filesystem\File;
 /**
  * Письмо с заявкой владельцу сайта.
  *
- * Отправка разбита на два шага, и между ними хелпер отправляет SMS. prepare() проверяет
- * получателя и собирает конверт: если письмо отправить нельзя, SMS не уходит. send() собирает
- * тело по макету *_message — в него уже попадает результат отправки SMS.
+ * prepare() проверяет получателя и собирает конверт, send() собирает тело по макету *_message
+ * и отправляет письмо.
  */
 final class EmailHelper
 {
@@ -90,7 +89,7 @@ final class EmailHelper
 	 * Собирает тело, прикрепляет вложения и отправляет письмо, подготовленное prepare().
 	 *
 	 * @param   string|null  $page_url     Проверенный адрес страницы отправки.
-	 * @param   string|null  $sms_status   Результат SmsHelper::send() или null, если SMS выключены.
+	 * @param   string|null  $sms_status   Результат SmsHelper::send() или null, если SMS не отправлена.
 	 * @param   array        $attachments  Принятые вложения из AttachmentHelper.
 	 *
 	 * @return  bool  Письмо принято почтовиком.
@@ -116,7 +115,13 @@ final class EmailHelper
 		$this->mailer->setBody($body);
 		$this->mailer->isHTML();
 
-		return $this->mailer->send() === true;
+		if ($this->mailer->send() !== true) {
+			LogHelper::add('The email was not accepted by the mailer.', Log::ERROR);
+
+			return false;
+		}
+
+		return true;
 	}
 
 	/**
@@ -126,7 +131,7 @@ final class EmailHelper
 	 * и его переопределения в шаблонах сайта.
 	 *
 	 * @param   string|null  $page_url    Проверенный адрес страницы отправки.
-	 * @param   string|null  $sms_status  Результат SmsHelper::send() или null, если SMS выключены.
+	 * @param   string|null  $sms_status  Результат SmsHelper::send() или null, если SMS не отправлена.
 	 *
 	 * @return  string
 	 */

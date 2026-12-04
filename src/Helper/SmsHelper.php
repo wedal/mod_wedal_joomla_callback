@@ -36,6 +36,8 @@ final class SmsHelper
 		$params = $this->form->params;
 
 		if (!$params->get('sms_api_key') || !$params->get('sms_recipient_number')) {
+			LogHelper::add('The SMS notification was not sent: the API key or the recipient number is not set.');
+
 			return false;
 		}
 
