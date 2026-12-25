@@ -2,8 +2,8 @@ let wjcallback_ya_counter = null;
 
 document.addEventListener('DOMContentLoaded', () => {
 
-    if (typeof ym !== 'undefined' && Array.isArray(ym.a) && Array.isArray(ym.a[0])) {
-        wjcallback_ya_counter = ym.a[0][0];
+    if (typeof ym === 'function' && Array.isArray(ym.a) && ym.a[0]) {
+        wjcallback_ya_counter = ym.a[0][0] || null;
     }
 
     document.querySelectorAll('.wjcallbackform.embeddedform').forEach((container) => {
